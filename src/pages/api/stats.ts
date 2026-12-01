@@ -33,6 +33,54 @@ interface GitHubStats {
   };
   starsEarned: number;
   topLanguages: string[];
+  year: number;
+}
+
+/** Fewer public commits than this in the year: fall back to the main language of the user's repositories. */
+const MIN_YEAR_COMMITS = 3;
+
+/**
+ * Top 3 languages of the year.
+ * Main source: the repositories the user committed to in that year (their own and other people's).
+ * Each repository adds its languages by share of code, weighted by the square root of the user's
+ * commits there, so one very busy repository does not hide all the others.
+ * Fallback, when the user has fewer than MIN_YEAR_COMMITS public commits in the year (for example
+ * people who work in private repositories): the main language of each of the user's repositories.
+ */
+function getTopLanguages(userData: any): string[] {
+  const byRepo: any[] =
+    userData.contributionsCollection.commitContributionsByRepository ?? [];
+  const yearCommits = byRepo.reduce(
+    (sum, item) => sum + (item?.contributions?.totalCount || 0),
+    0
+  );
+
+  const sizes: Record<string, number> = {};
+  if (yearCommits >= MIN_YEAR_COMMITS) {
+    for (const item of byRepo) {
+      const total = item?.repository?.languages?.totalSize || 0;
+      const weight = Math.sqrt(item?.contributions?.totalCount || 0);
+      if (total <= 0 || weight <= 0) continue;
+      for (const edge of item.repository.languages.edges || []) {
+        sizes[edge.node.name] =
+          (sizes[edge.node.name] || 0) + (edge.size / total) * weight;
+      }
+    }
+  }
+
+  if (Object.keys(sizes).length === 0) {
+    for (const repo of userData.repositories.nodes) {
+      if (repo.primaryLanguage?.name) {
+        sizes[repo.primaryLanguage.name] =
+          (sizes[repo.primaryLanguage.name] || 0) + 1;
+      }
+    }
+  }
+
+  return Object.entries(sizes)
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 3)
+    .map(([lang]) => lang);
 }
 
 /**
@@ -83,7 +131,8 @@ const MONTH_NAMES = [
  * - Repository stars
  * - Programming languages
  *
- * @param request - Incoming HTTP request with 'username' query parameter
+ * @param request - Incoming HTTP request with a 'username' query parameter and an optional
+ *   'year' parameter (default: the current year). Every number is for that year only.
  * @returns JSON response with processed GitHub statistics
  */
 export default async function GET(request: Request): Promise<NextResponse> {
@@ -99,11 +148,42 @@ export default async function GET(request: Request): Promise<NextResponse> {
       );
     }
 
-    // GraphQL query to fetch user's GitHub data
+    const currentYear = new Date().getUTCFullYear();
+    const year = parseInt(searchParams.get("year") || String(currentYear), 10);
+    if (!Number.isInteger(year) || year < 2008 || year > currentYear) {
+      return NextResponse.json(
+        { error: `Year must be between 2008 and ${currentYear}` },
+        { status: 400 }
+      );
+    }
+
+    // The year, up to today for the current year
+    const yearStart = new Date(`${year}-01-01T00:00:00Z`);
+    const yearEnd = new Date(`${year}-12-31T23:59:59Z`);
+    const now = new Date();
+    const to = now < yearEnd ? now : yearEnd;
+
+    // GraphQL query to fetch user's GitHub data for the year
     const query = `
-      query($username: String!) {
+      query($username: String!, $from: DateTime!, $to: DateTime!) {
         user(login: $username) {
-          contributionsCollection {
+          contributionsCollection(from: $from, to: $to) {
+            commitContributionsByRepository(maxRepositories: 100) {
+              contributions {
+                totalCount
+              }
+              repository {
+                languages(first: 6, orderBy: {field: SIZE, direction: DESC}) {
+                  totalSize
+                  edges {
+                    size
+                    node {
+                      name
+                    }
+                  }
+                }
+              }
+            }
             contributionCalendar {
               totalContributions
               weeks {
@@ -127,14 +207,20 @@ export default async function GET(request: Request): Promise<NextResponse> {
       }
     `;
 
-    const graphqlResponse = (await octokit.graphql(query, { username })) as any;
+    const graphqlResponse = (await octokit.graphql(query, {
+      username,
+      from: yearStart.toISOString(),
+      to: to.toISOString(),
+    })) as any;
     const userData = graphqlResponse.user;
 
-    // Process contribution data for the current year
-    const contributionDays =
+    // Process contribution data for the year (GitHub pads the calendar to full weeks)
+    const fromDay = `${year}-01-01`;
+    const toDay = to.toISOString().slice(0, 10);
+    const contributionDays: ContributionDay[] =
       userData.contributionsCollection.contributionCalendar.weeks
         .flatMap((week: any) => week.contributionDays)
-        .filter((day: any) => new Date(day.date) >= new Date("2024-01-01"));
+        .filter((day: any) => day.date >= fromDay && day.date <= toDay);
 
     // Calculate monthly contribution statistics
     const monthlyCommits: Record<string, number> = {};
@@ -168,21 +254,7 @@ export default async function GET(request: Request): Promise<NextResponse> {
     );
 
     // Process programming language statistics
-    const languages = userData.repositories.nodes.reduce(
-      (acc: Record<string, number>, repo: any) => {
-        if (repo.primaryLanguage?.name) {
-          acc[repo.primaryLanguage.name] =
-            (acc[repo.primaryLanguage.name] || 0) + 1;
-        }
-        return acc;
-      },
-      {}
-    );
-
-    const topLanguages = Object.entries(languages)
-      .sort(([, a], [, b]): number => (b as number) - (a as number))
-      .slice(0, 3)
-      .map(([lang]) => lang);
+    const topLanguages = getTopLanguages(userData);
 
     // Calculate contribution streaks
     let currentStreak = 0;
@@ -196,8 +268,10 @@ export default async function GET(request: Request): Promise<NextResponse> {
       }
     }
 
-    const totalCommits =
-      userData.contributionsCollection.contributionCalendar.totalContributions;
+    const totalCommits = contributionDays.reduce(
+      (sum, day) => sum + day.contributionCount,
+      0
+    );
 
     // Prepare and return the final statistics
     const stats: GitHubStats = {
@@ -215,6 +289,7 @@ export default async function GET(request: Request): Promise<NextResponse> {
       },
       starsEarned: totalStars,
       topLanguages,
+      year,
     };
 
     return NextResponse.json(stats);
