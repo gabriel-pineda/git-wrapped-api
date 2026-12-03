@@ -21,6 +21,7 @@ interface ContributionDay {
 interface GitHubStats {
   longestStreak: number;
   totalCommits: number;
+  totalContributions: number;
   commitRank: string;
   calendarData: ContributionDay[];
   mostActiveDay: {
@@ -84,7 +85,7 @@ function getTopLanguages(userData: any): string[] {
 }
 
 /**
- * Determines the user's commit rank based on their total number of contributions
+ * Determines the user's commit rank based on their total number of commits
  * These thresholds are approximations based on general GitHub activity patterns
  */
 function getCommitRank(totalCommits: number): string {
@@ -168,6 +169,7 @@ export default async function GET(request: Request): Promise<NextResponse> {
       query($username: String!, $from: DateTime!, $to: DateTime!) {
         user(login: $username) {
           contributionsCollection(from: $from, to: $to) {
+            totalCommitContributions
             commitContributionsByRepository(maxRepositories: 100) {
               contributions {
                 totalCount
@@ -268,15 +270,20 @@ export default async function GET(request: Request): Promise<NextResponse> {
       }
     }
 
-    const totalCommits = contributionDays.reduce(
+    // The calendar counts every kind of contribution (pull requests, issues, reviews, ...),
+    // so commits come from their own counter.
+    const totalContributions = contributionDays.reduce(
       (sum, day) => sum + day.contributionCount,
       0
     );
+    const totalCommits: number =
+      userData.contributionsCollection.totalCommitContributions;
 
     // Prepare and return the final statistics
     const stats: GitHubStats = {
       longestStreak: maxStreak,
       totalCommits,
+      totalContributions,
       commitRank: getCommitRank(totalCommits),
       calendarData: contributionDays,
       mostActiveDay: {
