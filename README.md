@@ -52,6 +52,7 @@ GET /api/stats?username=<github-username>&year=<year>
 ```
 
 - `year` is optional. The default is the current year. Every number in the answer is for that year only (for the current year, up to today).
+- `totalCommits` counts commits only. `totalContributions` is the contribution calendar total, which also counts pull requests, issues, reviews, repositories created and the private contributions a user shares on their profile; `calendarData`, `longestStreak`, `mostActiveDay` and `mostActiveMonth` are based on the calendar.
 - `topLanguages` are the top 3 languages of the repositories you committed to in that year, weighted by your commits there. With fewer than 3 public commits in the year, they fall back to the main language of your repositories.
 
 ## 🛠 Technical Stack
