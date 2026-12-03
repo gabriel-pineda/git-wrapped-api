@@ -5,6 +5,7 @@ import {
   type GitHubClient,
 } from "@/lib/languages/collect";
 import type { LanguageShare } from "@/lib/languages/aggregate";
+import { isOwnAccount, readAccessRequest } from "@/lib/access";
 
 export const runtime = "edge";
 
@@ -13,25 +14,25 @@ if (!GITHUB_TOKEN) {
   throw new Error("Missing GITHUB_TOKEN environment variable");
 }
 
-const octokit = new Octokit({
-  auth: GITHUB_TOKEN,
-});
-
-const github: GitHubClient = {
-  graphql: (query, variables) => octokit.graphql(query, variables),
-  async getCommitFiles(owner, repo, ref) {
-    const response = await octokit.rest.repos.getCommit({ owner, repo, ref });
-    const remaining = Number(response.headers["x-ratelimit-remaining"]);
-    return {
-      files: (response.data.files ?? []).map((file) => ({
-        filename: file.filename,
-        additions: file.additions,
-        deletions: file.deletions,
-      })),
-      rateLimitRemaining: Number.isFinite(remaining) ? remaining : undefined,
-    };
-  },
-};
+function createGitHub(token: string): { octokit: Octokit; client: GitHubClient } {
+  const octokit = new Octokit({ auth: token });
+  const client: GitHubClient = {
+    graphql: (query, variables) => octokit.graphql(query, variables),
+    async getCommitFiles(owner, repo, ref) {
+      const response = await octokit.rest.repos.getCommit({ owner, repo, ref });
+      const remaining = Number(response.headers["x-ratelimit-remaining"]);
+      return {
+        files: (response.data.files ?? []).map((file) => ({
+          filename: file.filename,
+          additions: file.additions,
+          deletions: file.deletions,
+        })),
+        rateLimitRemaining: Number.isFinite(remaining) ? remaining : undefined,
+      };
+    },
+  };
+  return { octokit, client };
+}
 
 const SAMPLE_BUDGET = process.env.LANGUAGE_SAMPLE_BUDGET
   ? Number(process.env.LANGUAGE_SAMPLE_BUDGET)
@@ -71,21 +72,25 @@ const MIN_YEAR_COMMITS = 3;
 
 /**
  * Languages of the year, largest first.
- * Main source: the files the user changed in their public commits of that year, in any
- * repository (their own, their organisations', other people's), weighted by commit count.
+ * Main source: the files the user changed in their public commits of that year (and private ones
+ * with `includePrivate`), in any repository (their own, their organisations', other people's),
+ * weighted by commit count.
  * Fallback, when the user has fewer than MIN_YEAR_COMMITS public commits in the year (for example
  * people who work in private repositories) or GitHub fails to answer: the main language of each
  * of the user's repositories.
  */
 async function getLanguages(
+  github: GitHubClient,
   username: string,
   from: Date,
   to: Date,
-  userData: any
+  userData: any,
+  includePrivate: boolean
 ): Promise<LanguageShare[]> {
   try {
     const stats = await collectLanguageStats(github, username, from, to, {
       sampleBudget: SAMPLE_BUDGET,
+      includePrivate,
     });
     if (stats.totalCommits >= MIN_YEAR_COMMITS && stats.languages.length > 0) {
       return stats.languages;
@@ -158,6 +163,8 @@ const MONTH_NAMES = [
  *
  * @param request - Incoming HTTP request with a 'username' query parameter and an optional
  *   'year' parameter (default: the current year). Every number is for that year only.
+ *   With the user's own token as `Authorization: Bearer <token>`, `includePrivate=true` also
+ *   counts their private repositories.
  * @returns JSON response with processed GitHub statistics
  */
 export default async function GET(request: Request): Promise<NextResponse> {
@@ -172,6 +179,16 @@ export default async function GET(request: Request): Promise<NextResponse> {
         { status: 400 }
       );
     }
+
+    const access = readAccessRequest(request);
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: access.status });
+    }
+    const { octokit, client: github } = createGitHub(access.userToken ?? GITHUB_TOKEN!);
+    // Answers computed with a user's own token must not be shared through a cache.
+    const headers: HeadersInit | undefined = access.userToken
+      ? { "Cache-Control": "private, no-store" }
+      : undefined;
 
     const currentYear = new Date().getUTCFullYear();
     const year = parseInt(searchParams.get("year") || String(currentYear), 10);
@@ -190,7 +207,10 @@ export default async function GET(request: Request): Promise<NextResponse> {
 
     // GraphQL query to fetch user's GitHub data for the year
     const query = `
-      query($username: String!, $from: DateTime!, $to: DateTime!) {
+      query($username: String!, $from: DateTime!, $to: DateTime!, $privacy: RepositoryPrivacy) {
+        viewer {
+          login
+        }
         user(login: $username) {
           contributionsCollection(from: $from, to: $to) {
             contributionCalendar {
@@ -204,7 +224,7 @@ export default async function GET(request: Request): Promise<NextResponse> {
               }
             }
           }
-          repositories(first: 100, orderBy: {field: STARGAZERS, direction: DESC}) {
+          repositories(first: 100, privacy: $privacy, orderBy: {field: STARGAZERS, direction: DESC}) {
             nodes {
               stargazerCount
               primaryLanguage {
@@ -220,7 +240,14 @@ export default async function GET(request: Request): Promise<NextResponse> {
       username,
       from: yearStart.toISOString(),
       to: to.toISOString(),
+      privacy: access.includePrivate ? null : "PUBLIC",
     })) as any;
+    if (access.includePrivate && !isOwnAccount(graphqlResponse.viewer.login, username)) {
+      return NextResponse.json(
+        { error: "includePrivate is only allowed with the requested user's own token" },
+        { status: 403, headers }
+      );
+    }
     const userData = graphqlResponse.user;
 
     // Process contribution data for the year (GitHub pads the calendar to full weeks)
@@ -263,7 +290,14 @@ export default async function GET(request: Request): Promise<NextResponse> {
     );
 
     // Process programming language statistics
-    const languages = await getLanguages(username, yearStart, to, userData);
+    const languages = await getLanguages(
+      github,
+      username,
+      yearStart,
+      to,
+      userData,
+      access.includePrivate
+    );
 
     // Calculate contribution streaks
     let currentStreak = 0;
@@ -302,7 +336,7 @@ export default async function GET(request: Request): Promise<NextResponse> {
       year,
     };
 
-    return NextResponse.json(stats);
+    return NextResponse.json(stats, { headers });
   } catch (error: any) {
     console.error("Error fetching GitHub stats:", error);
     return NextResponse.json(
