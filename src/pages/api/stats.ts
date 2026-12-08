@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { Octokit } from "@octokit/rest";
+import { parseUsernames, parseYear } from "../../lib/params";
 
 export const runtime = "edge";
 
@@ -11,17 +12,6 @@ if (!GITHUB_TOKEN) {
 const octokit = new Octokit({
   auth: GITHUB_TOKEN,
 });
-
-/** Maximum number of profiles a single request may aggregate. */
-const MAX_PROFILES = 10;
-
-/**
- * GitHub login rules: alphanumeric characters and single hyphens, 1-39
- * characters, not beginning or ending with a hyphen. Validating here rejects
- * bad input with a clear 400 instead of spending a GraphQL round-trip on a
- * lookup that can never resolve.
- */
-const GITHUB_USERNAME_RE = /^[a-zA-Z\d](?:[a-zA-Z\d]|-(?=[a-zA-Z\d])){0,38}$/;
 
 interface ContributionDay {
   contributionCount: number;
@@ -372,49 +362,21 @@ export default async function GET(request: Request): Promise<NextResponse> {
       );
     }
 
-    // GitHub logins are case-insensitive, so dedup on the lowercased name
-    // while keeping the spelling the visitor typed first — otherwise
-    // "user,A" and "user,a" would fetch and double-count the same profile.
-    const usernames: string[] = [];
-    const seen = new Set<string>();
-    for (const name of rawUsernames.split(",").map((n) => n.trim())) {
-      const key = name.toLowerCase();
-      if (!name || seen.has(key)) continue;
-      if (!GITHUB_USERNAME_RE.test(name)) {
-        return NextResponse.json(
-          { error: `Invalid GitHub username: ${name}` },
-          { status: 400 }
-        );
-      }
-      seen.add(key);
-      usernames.push(name);
-    }
-    const dedupedCount = usernames.length;
-
-    if (dedupedCount === 0) {
+    const parsedUsernames = parseUsernames(rawUsernames);
+    if (!parsedUsernames.ok) {
       return NextResponse.json(
-        { error: "Username parameter is required" },
+        { error: parsedUsernames.error },
         { status: 400 }
       );
     }
-
-    if (dedupedCount > MAX_PROFILES) {
-      return NextResponse.json(
-        { error: `Up to ${MAX_PROFILES} profiles can be aggregated per request` },
-        { status: 400 }
-      );
-    }
+    const usernames = parsedUsernames.value;
 
     const currentYear = new Date().getUTCFullYear();
-    const rawYear = searchParams.get("year") ?? String(currentYear);
-    // Strictly four digits: parseInt alone would accept "2026.9" or "2026abc".
-    const year = /^\d{4}$/.test(rawYear) ? parseInt(rawYear, 10) : NaN;
-    if (!Number.isInteger(year) || year < 2008 || year > currentYear) {
-      return NextResponse.json(
-        { error: `Year must be between 2008 and ${currentYear}` },
-        { status: 400 }
-      );
+    const parsedYear = parseYear(searchParams.get("year"), currentYear);
+    if (!parsedYear.ok) {
+      return NextResponse.json({ error: parsedYear.error }, { status: 400 });
     }
+    const year = parsedYear.value;
 
     // The year, up to today for the current year
     const yearStart = new Date(`${year}-01-01T00:00:00Z`);
