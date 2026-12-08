@@ -1,6 +1,6 @@
 import Image from "next/image";
 import { Inter } from "next/font/google";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import dynamic from "next/dynamic";
 
 const ReactJson = dynamic(() => import("react-json-view"), { ssr: false });
@@ -10,7 +10,12 @@ const inter = Inter({ subsets: ["latin"] });
 const MAX_PROFILES = 10;
 
 export default function Home() {
-  const [usernames, setUsernames] = useState<string[]>([""]);
+  // Each input carries a stable id so React keys survive removals from the
+  // middle of the list (index keys would scramble focus and controlled state).
+  const nextIdRef = useRef(1);
+  const [usernames, setUsernames] = useState<{ id: number; name: string }[]>([
+    { id: 0, name: "" },
+  ]);
   const [queriedUsernames, setQueriedUsernames] = useState<string[]>([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -18,13 +23,15 @@ export default function Home() {
 
   const setUsernameAt = (index: number, value: string) => {
     setUsernames((current) =>
-      current.map((name, i) => (i === index ? value : name))
+      current.map((entry, i) => (i === index ? { ...entry, name: value } : entry))
     );
   };
 
   const addProfile = () => {
     setUsernames((current) =>
-      current.length < MAX_PROFILES ? [...current, ""] : current
+      current.length < MAX_PROFILES
+        ? [...current, { id: nextIdRef.current++, name: "" }]
+        : current
     );
   };
 
@@ -36,7 +43,7 @@ export default function Home() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const names = usernames.map((name) => name.trim()).filter(Boolean);
+    const names = usernames.map((entry) => entry.name.trim()).filter(Boolean);
 
     if (names.length === 0) {
       setError("Enter at least one GitHub username");
@@ -140,7 +147,7 @@ export default function Home() {
               <form onSubmit={handleSubmit} className="space-y-4">
                 <div className="space-y-2">
                   <label
-                    htmlFor="username-0"
+                    htmlFor={`username-${usernames[0]?.id ?? 0}`}
                     className="text-sm font-medium text-gray-300"
                   >
                     GitHub Usernames
@@ -148,13 +155,13 @@ export default function Home() {
                       Aggregate up to {MAX_PROFILES} profiles
                     </span>
                   </label>
-                  {usernames.map((name, index) => (
-                    <div key={index} className="relative">
+                  {usernames.map(({ id, name }, index) => (
+                    <div key={id} className="relative">
                       <div className="absolute inset-0 -z-10 bg-gradient-to-r from-indigo-500 to-cyan-500 rounded-full blur opacity-20"></div>
                       <div className="flex items-center gap-2.5">
                         <input
                           type="text"
-                          id={`username-${index}`}
+                          id={`username-${id}`}
                           value={name}
                           onChange={(e) => setUsernameAt(index, e.target.value)}
                           className="w-full pl-5 pr-5 py-3.5 bg-gray-800/50 border-2 border-gray-600 rounded-full focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 outline-none placeholder-gray-500 backdrop-blur-sm font-mono text-sm"

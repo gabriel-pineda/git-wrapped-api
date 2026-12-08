@@ -15,6 +15,14 @@ const octokit = new Octokit({
 /** Maximum number of profiles a single request may aggregate. */
 const MAX_PROFILES = 10;
 
+/**
+ * GitHub login rules: alphanumeric characters and single hyphens, 1-39
+ * characters, not beginning or ending with a hyphen. Validating here rejects
+ * bad input with a clear 400 instead of spending a GraphQL round-trip on a
+ * lookup that can never resolve.
+ */
+const GITHUB_USERNAME_RE = /^[a-zA-Z\d](?:[a-zA-Z\d]|-(?=[a-zA-Z\d])){0,38}$/;
+
 interface ContributionDay {
   contributionCount: number;
   date: string;
@@ -364,14 +372,23 @@ export default async function GET(request: Request): Promise<NextResponse> {
       );
     }
 
-    const usernames = Array.from(
-      new Set(
-        rawUsernames
-          .split(",")
-          .map((name) => name.trim())
-          .filter(Boolean)
-      )
-    );
+    // GitHub logins are case-insensitive, so dedup on the lowercased name
+    // while keeping the spelling the visitor typed first — otherwise
+    // "user,A" and "user,a" would fetch and double-count the same profile.
+    const usernames: string[] = [];
+    const seen = new Set<string>();
+    for (const name of rawUsernames.split(",").map((n) => n.trim())) {
+      const key = name.toLowerCase();
+      if (!name || seen.has(key)) continue;
+      if (!GITHUB_USERNAME_RE.test(name)) {
+        return NextResponse.json(
+          { error: `Invalid GitHub username: ${name}` },
+          { status: 400 }
+        );
+      }
+      seen.add(key);
+      usernames.push(name);
+    }
     const dedupedCount = usernames.length;
 
     if (dedupedCount === 0) {
@@ -389,7 +406,9 @@ export default async function GET(request: Request): Promise<NextResponse> {
     }
 
     const currentYear = new Date().getUTCFullYear();
-    const year = parseInt(searchParams.get("year") || String(currentYear), 10);
+    const rawYear = searchParams.get("year") ?? String(currentYear);
+    // Strictly four digits: parseInt alone would accept "2026.9" or "2026abc".
+    const year = /^\d{4}$/.test(rawYear) ? parseInt(rawYear, 10) : NaN;
     if (!Number.isInteger(year) || year < 2008 || year > currentYear) {
       return NextResponse.json(
         { error: `Year must be between 2008 and ${currentYear}` },
