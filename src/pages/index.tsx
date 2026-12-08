@@ -1,25 +1,64 @@
 import Image from "next/image";
 import { Inter } from "next/font/google";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import dynamic from "next/dynamic";
 
 const ReactJson = dynamic(() => import("react-json-view"), { ssr: false });
 const inter = Inter({ subsets: ["latin"] });
 
+/** Matches the API's per-request profile cap. */
+const MAX_PROFILES = 10;
+
 export default function Home() {
-  const [username, setUsername] = useState("");
+  // Each input carries a stable id so React keys survive removals from the
+  // middle of the list (index keys would scramble focus and controlled state).
+  const nextIdRef = useRef(1);
+  const [usernames, setUsernames] = useState<{ id: number; name: string }[]>([
+    { id: 0, name: "" },
+  ]);
+  const [queriedUsernames, setQueriedUsernames] = useState<string[]>([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  const setUsernameAt = (index: number, value: string) => {
+    setUsernames((current) =>
+      current.map((entry, i) => (i === index ? { ...entry, name: value } : entry))
+    );
+  };
+
+  const addProfile = () => {
+    setUsernames((current) =>
+      current.length < MAX_PROFILES
+        ? [...current, { id: nextIdRef.current++, name: "" }]
+        : current
+    );
+  };
+
+  const removeProfile = (index: number) => {
+    setUsernames((current) =>
+      current.length > 1 ? current.filter((_, i) => i !== index) : current
+    );
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const names = usernames.map((entry) => entry.name.trim()).filter(Boolean);
+
+    if (names.length === 0) {
+      setError("Enter at least one GitHub username");
+      return;
+    }
+
     setLoading(true);
     setError("");
     setStats(null);
+    setQueriedUsernames(names);
 
     try {
-      const response = await fetch(`/api/stats?username=${username}`);
+      const response = await fetch(
+        `/api/stats?usernames=${names.map(encodeURIComponent).join(",")}`
+      );
       const data = await response.json();
 
       if (!response.ok) {
@@ -66,6 +105,8 @@ export default function Home() {
             rgba(214, 188, 250, 0.8),
             rgba(245, 208, 254, 0.8)
           );
+          border-radius: 8px;
+          border: 2px solid rgba(15, 23, 42, 0.1);
         }
 
         /* Firefox */
@@ -104,30 +145,70 @@ export default function Home() {
             {/* Left Column - Input Form */}
             <div className="md:col-span-2 space-y-6">
               <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="flex flex-col gap-2">
+                <div className="space-y-2">
                   <label
-                    htmlFor="username"
+                    htmlFor={`username-${usernames[0]?.id ?? 0}`}
                     className="text-sm font-medium text-gray-300"
                   >
-                    GitHub Username
+                    GitHub Usernames
+                    <span className="ml-2 text-gray-500 text-xs">
+                      Aggregate up to {MAX_PROFILES} profiles
+                    </span>
                   </label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      id="username"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      className="w-full px-4 py-3 bg-gray-800/50 border border-gray-700 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 outline-none placeholder-gray-500 backdrop-blur-sm"
-                      placeholder="Enter GitHub username"
-                      required
-                    />
-                    <div className="absolute inset-0 -z-10 bg-gradient-to-r from-indigo-500 to-cyan-500 rounded-lg blur opacity-20"></div>
+                  {usernames.map(({ id, name }, index) => (
+                    <div key={id} className="relative">
+                      <div className="absolute inset-0 -z-10 bg-gradient-to-r from-indigo-500 to-cyan-500 rounded-full blur opacity-20"></div>
+                      <div className="flex items-center gap-2.5">
+                        <input
+                          type="text"
+                          id={`username-${id}`}
+                          value={name}
+                          onChange={(e) => setUsernameAt(index, e.target.value)}
+                          className="w-full pl-5 pr-5 py-3.5 bg-gray-800/50 border-2 border-gray-600 rounded-full focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 outline-none placeholder-gray-500 backdrop-blur-sm font-mono text-sm"
+                          placeholder={
+                            index === 0 ? "@username" : "@another-profile"
+                          }
+                        />
+                        {usernames.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeProfile(index)}
+                            aria-label={`Remove profile ${index + 1}`}
+                            title="Remove this profile"
+                            className="shrink-0 w-8 h-8 rounded-full border-2 border-gray-600 bg-gray-900/80 text-gray-400 hover:text-red-400 hover:border-red-500/60 text-xs"
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between pt-1">
+                    {usernames.length < MAX_PROFILES ? (
+                      <button
+                        type="button"
+                        onClick={addProfile}
+                        className="font-mono text-sm text-[#3fb950] hover:text-[#7ee2a8] underline underline-offset-4 flex items-center gap-2"
+                      >
+                        <span className="inline-flex items-center justify-center w-5 h-5 border border-dashed border-[#3fb950] rounded-md">
+                          +
+                        </span>
+                        another profile
+                      </button>
+                    ) : (
+                      <span className="text-xs text-gray-500">
+                        Maximum of {MAX_PROFILES} profiles
+                      </span>
+                    )}
+                    <span className="text-xs text-gray-500 font-mono">
+                      {usernames.length}/{MAX_PROFILES} profiles
+                    </span>
                   </div>
                 </div>
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white font-medium py-3 px-4 rounded-lg transition-all disabled:opacity-50 transform hover:scale-[1.02] active:scale-[0.98]"
+                  className="w-full bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white font-medium py-3 px-4 rounded-full transition-all disabled:opacity-50 transform hover:scale-[1.02] active:scale-[0.98]"
                 >
                   {loading ? (
                     <span className="flex items-center justify-center gap-2">
@@ -199,8 +280,15 @@ export default function Home() {
                 <div className="w-full h-full bg-gray-800/30 border border-purple-500/20 rounded-lg backdrop-blur-sm">
                   <div className="p-4 border-b border-purple-500/20">
                     <h2 className="text-lg font-medium text-transparent bg-clip-text bg-gradient-to-r from-purple-200 to-pink-200">
-                      Results for @{username}
+                      Results for{" "}
+                      {queriedUsernames.map((name) => `@${name}`).join(", ")}
                     </h2>
+                    {queriedUsernames.length > 1 && (
+                      <p className="text-xs text-gray-400 mt-1">
+                        Aggregated across {queriedUsernames.length} profiles —
+                        per-profile breakdown under &quot;profiles&quot;
+                      </p>
+                    )}
                   </div>
                   <div className="p-4 overflow-auto max-h-[600px] rounded-lg">
                     <ReactJson
