@@ -150,17 +150,16 @@ export default function Home() {
                   </label>
                   {usernames.map((name, index) => (
                     <div key={index} className="relative">
-                      <div className="flex gap-2">
+                      <div className="absolute inset-0 -z-10 bg-gradient-to-r from-indigo-500 to-cyan-500 rounded-full blur opacity-20"></div>
+                      <div className="flex items-center gap-2.5">
                         <input
                           type="text"
                           id={`username-${index}`}
                           value={name}
                           onChange={(e) => setUsernameAt(index, e.target.value)}
-                          className="w-full px-4 py-3 bg-gray-800/50 border border-gray-700 rounded-lg focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 outline-none placeholder-gray-500 backdrop-blur-sm"
+                          className="w-full pl-5 pr-5 py-3.5 bg-gray-800/50 border-2 border-gray-600 rounded-full focus:ring-2 focus:ring-cyan-500 focus:border-cyan-500 outline-none placeholder-gray-500 backdrop-blur-sm font-mono text-sm"
                           placeholder={
-                            index === 0
-                              ? "Enter GitHub username"
-                              : "Add another profile (optional)"
+                            index === 0 ? "@username" : "@another-profile"
                           }
                         />
                         {usernames.length > 1 && (
@@ -169,57 +168,32 @@ export default function Home() {
                             onClick={() => removeProfile(index)}
                             aria-label={`Remove profile ${index + 1}`}
                             title="Remove this profile"
-                            className="shrink-0 px-3 text-gray-400 hover:text-red-400 transition-colors rounded-lg border border-gray-700 hover:border-red-500/50 bg-gray-800/50"
+                            className="shrink-0 w-8 h-8 rounded-full border-2 border-gray-600 bg-gray-900/80 text-gray-400 hover:text-red-400 hover:border-red-500/60 text-xs"
                           >
-                            <svg
-                              className="w-4 h-4"
-                              fill="none"
-                              stroke="currentColor"
-                              viewBox="0 0 24 24"
-                              xmlns="http://www.w3.org/2000/svg"
-                            >
-                              <path
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                                strokeWidth={2}
-                                d="M6 18L18 6M6 6l12 12"
-                              />
-                            </svg>
+                            ✕
                           </button>
                         )}
                       </div>
-                      <div className="absolute inset-0 -z-10 bg-gradient-to-r from-indigo-500 to-cyan-500 rounded-lg blur opacity-20"></div>
                     </div>
                   ))}
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between pt-1">
                     {usernames.length < MAX_PROFILES ? (
                       <button
                         type="button"
                         onClick={addProfile}
-                        className="text-sm font-medium text-cyan-400 hover:text-cyan-300 transition-colors flex items-center gap-1"
+                        className="font-mono text-sm text-[#3fb950] hover:text-[#7ee2a8] underline underline-offset-4 flex items-center gap-2"
                       >
-                        <svg
-                          className="w-4 h-4"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                          xmlns="http://www.w3.org/2000/svg"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M12 4v16m8-8H4"
-                          />
-                        </svg>
-                        Add another profile
+                        <span className="inline-flex items-center justify-center w-5 h-5 border border-dashed border-[#3fb950] rounded-md">
+                          +
+                        </span>
+                        another profile
                       </button>
                     ) : (
                       <span className="text-xs text-gray-500">
                         Maximum of {MAX_PROFILES} profiles
                       </span>
                     )}
-                    <span className="text-xs text-gray-500">
+                    <span className="text-xs text-gray-500 font-mono">
                       {usernames.length}/{MAX_PROFILES} profiles
                     </span>
                   </div>
@@ -227,7 +201,7 @@ export default function Home() {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white font-medium py-3 px-4 rounded-lg transition-all disabled:opacity-50 transform hover:scale-[1.02] active:scale-[0.98]"
+                  className="w-full bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white font-medium py-3 px-4 rounded-full transition-all disabled:opacity-50 transform hover:scale-[1.02] active:scale-[0.98]"
                 >
                   {loading ? (
                     <span className="flex items-center justify-center gap-2">
