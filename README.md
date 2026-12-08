@@ -54,6 +54,16 @@ GET /api/stats?username=<github-username>&year=<year>
 - `year` is optional. The default is the current year. Every number in the answer is for that year only (for the current year, up to today).
 - `topLanguages` are the top 3 languages of the repositories you committed to in that year, weighted by your commits there. With fewer than 3 public commits in the year, they fall back to the main language of your repositories.
 
+### Aggregating multiple profiles
+
+Pass a comma-separated list of usernames (or `usernames=` as an alias) to aggregate up to 10 profiles in one response:
+
+```
+GET /api/stats?username=<username-1>,<username-2>&year=<year>
+```
+
+When more than one profile is requested, the response aggregates them: `totalCommits`, `calendarData`, `longestStreak`, `mostActiveDay`/`mostActiveMonth` and `topLanguages` are computed over the merged calendars and languages of every profile, `starsEarned` is the sum, and `commitRank` applies to the combined total. A `profiles` array adds the per-profile `username`, `totalCommits` and `starsEarned` breakdown. Duplicate usernames are ignored, and a profile that cannot be found fails the request with the offending username in the error.
+
 ## 🛠 Technical Stack
 
 - Next.js 13
